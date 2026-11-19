@@ -34,6 +34,36 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class EditorService {
 
+    private static final long MAX_PROJECT_PIXELS = 16L * 1024 * 1024;
+    private static final int MAX_PROJECT_FRAMES = 100;
+    private static final int MAX_FRAME_LAYERS = 20;
+
+    private static void validateDimensions(int width, int height) {
+        if (width < 1 || height < 1 || (long) width * height > MAX_PROJECT_PIXELS) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+    }
+
+    private static void validateResources(int width, int height, CanvasSaveRequest request) {
+        validateDimensions(width, height);
+        var frames = request.getFrameSaveRequests();
+        if (frames == null || frames.isEmpty() || frames.size() > MAX_PROJECT_FRAMES) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+        long layers = 0;
+        for (var frame : frames) {
+            if (frame == null || frame.getLayerSaveRequests() == null || frame.getLayerSaveRequests().isEmpty()
+                    || frame.getLayerSaveRequests().size() > MAX_FRAME_LAYERS
+                    || frame.getLayerSaveRequests().stream().anyMatch(java.util.Objects::isNull)) {
+                throw new CustomException(ErrorCode.INVALID_INPUT);
+            }
+            layers += frame.getLayerSaveRequests().size();
+        }
+        if ((long) width * height * layers > MAX_PROJECT_PIXELS) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+    }
+
     private final ProjectRepository projectRepository;
     private final LayerRepository layerRepository;
     private final ProjectMemberRepository projectMemberRepository;
@@ -47,6 +77,7 @@ public class EditorService {
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
         EmailVerificationGuard.assertVerified(user);   // 소프트 게이트 — 미인증 시 프로젝트 생성 불가
 
+        validateDimensions(request.getWidth(), request.getHeight());
         Project project = Project.builder()
                 .user(user)
                 .title(request.getTitle())
@@ -124,6 +155,17 @@ public class EditorService {
     public ProjectResponse updateProject(Long userId, Long projectId, ProjectUpdateRequest request) {
         Project project = getOwnedProject(userId, projectId);
         boolean isPublic = request.getIsPublic() != null ? request.getIsPublic() : project.isPublic();
+        validateDimensions(request.getWidth(), request.getHeight());
+        // Metadata resizing must not bypass the canvas save budget. Existing oversized
+        // projects can still reduce their area before saving fewer frames/layers.
+        long layerCount = frameRepository.findByProject_ProjectIdOrderByFrameOrderAsc(projectId).stream()
+                .mapToLong(frame -> layerRepository.findByFrame_FrameIdOrderByLayerOrderAsc(frame.getFrameId()).size())
+                .sum();
+        long nextArea = (long) request.getWidth() * request.getHeight();
+        long previousArea = (long) project.getWidth() * project.getHeight();
+        if (nextArea * layerCount > MAX_PROJECT_PIXELS && nextArea > previousArea) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
         project.update(request.getTitle(), request.getWidth(), request.getHeight(), request.getThumbnailUrl(), isPublic);
         
         // 계층 구조로 LayerResponse -> FrameResponse -> CanvasResponse를 거쳐 ProjectResponse를 생성
@@ -159,6 +201,8 @@ public class EditorService {
         if (!isOwner && !isMember) {
             throw new CustomException(ErrorCode.PROJECT_ACCESS_DENIED);
         }
+
+        validateResources(project.getWidth(), project.getHeight(), requests);
 
         // 팔레트: 보낸 경우에만 갱신(null이면 기존 유지)
         if (requests.getPalette() != null) {

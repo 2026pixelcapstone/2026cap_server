@@ -13,6 +13,8 @@ import java.util.Set;
  */
 public enum UploadFolder {
 
+    PROJECT_THUMBNAILS("projects/thumbnails", Kind.IMAGE),
+
     GALLERY_IMAGES("gallery/images", Kind.IMAGE),
     GALLERY_DEDICATED("gallery/dedicated", Kind.IMAGE_OR_PPIT),   // .ppit 원본 + 썸네일(PNG·GIF)
     ASSET_IMAGES("assets/images", Kind.IMAGE),

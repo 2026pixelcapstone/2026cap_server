@@ -10,6 +10,8 @@ public interface LayerRepository extends JpaRepository<Layer, Long> {
 
     List<Layer> findByFrame_FrameIdOrderByLayerOrderAsc(Long frameId);
 
+    long countByFrame_Project_ProjectId(Long projectId);
+
     @Transactional
     void deleteByFrame_FrameId(Long frameId);
 }

@@ -18,6 +18,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.context.ApplicationEventPublisher;
+import com.expansion.server.domain.editor.event.ProjectThumbnailReplaced;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
@@ -27,7 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import java.util.stream.Collectors;
-
+import java.util.Objects;
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -38,84 +40,120 @@ public class EditorService {
     private static final int MAX_PROJECT_FRAMES = 100;
     private static final int MAX_FRAME_LAYERS = 20;
 
-    private static void validateDimensions(int width, int height) {
-        if (width < 1 || height < 1 || (long) width * height > MAX_PROJECT_PIXELS) {
-            throw new CustomException(ErrorCode.INVALID_INPUT);
-        }
-    }
-
-    private static void validateResources(int width, int height, CanvasSaveRequest request) {
-        validateDimensions(width, height);
-        var frames = request.getFrameSaveRequests();
-        if (frames == null || frames.isEmpty() || frames.size() > MAX_PROJECT_FRAMES) {
-            throw new CustomException(ErrorCode.INVALID_INPUT);
-        }
-        long layers = 0;
-        for (var frame : frames) {
-            if (frame == null || frame.getLayerSaveRequests() == null || frame.getLayerSaveRequests().isEmpty()
-                    || frame.getLayerSaveRequests().size() > MAX_FRAME_LAYERS
-                    || frame.getLayerSaveRequests().stream().anyMatch(java.util.Objects::isNull)) {
-                throw new CustomException(ErrorCode.INVALID_INPUT);
-            }
-            layers += frame.getLayerSaveRequests().size();
-        }
-        if ((long) width * height * layers > MAX_PROJECT_PIXELS) {
-            throw new CustomException(ErrorCode.INVALID_INPUT);
-        }
-    }
-
     private final ProjectRepository projectRepository;
     private final LayerRepository layerRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final UserRepository userRepository;
     private final FrameRepository frameRepository;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
+
+    // 픽셀 예산은 전체 레이어 수와 기존 사용량을 함께 고려해 검증한다.
+    private static void validateDimensions(int width, int height) {
+        if (width < 1 || height < 1) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+    }
+
+    // 레이어 목록의 유효성 검증
+    private static void validateLayers(List<LayerSaveRequest> layers){
+        if(layers == null || layers.isEmpty() 
+                || layers.size() > MAX_FRAME_LAYERS 
+                || layers.stream().anyMatch(Objects::isNull)){
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+    }
+
+    private static void validateResources(int width, int height, CanvasSaveRequest request, long previousPixels) {
+        validateDimensions(width, height);
+
+        var frames = request.getFrameSaveRequests();
+        if (frames == null || frames.isEmpty() || frames.size() > MAX_PROJECT_FRAMES) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+
+        long layers = 0;
+        for (var frame : frames) {
+            if (frame == null) {
+                throw new CustomException(ErrorCode.INVALID_INPUT);
+            }
+            var frameLayer = frame.getLayerSaveRequests();
+            validateLayers(frameLayer);
+            layers += frameLayer.size();
+        }
+        
+        // 기존 초과 작품은 사용량 유지·축소를 허용한다.
+        // 나눗셈으로 비교해 면적 × 레이어 수의 long 오버플로를 방지한다.
+        long nextArea = (long) width * height;
+        long allowedPixels = Math.max(MAX_PROJECT_PIXELS, previousPixels);
+        if (nextArea > allowedPixels / layers) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+    }
 
     @Transactional
-    public ProjectResponse createProject(Long userId, ProjectCreateRequest request) {
+    public ProjectResponse createProjectWithCanvas(Long userId, ProjectCreateRequest request) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new CustomException(ErrorCode.USER_NOT_FOUND));
         EmailVerificationGuard.assertVerified(user);   // 소프트 게이트 — 미인증 시 프로젝트 생성 불가
+        
+        CanvasSaveRequest canvasSaveRequest = request.getCanvasSaveRequest();
+        validateResources(canvasSaveRequest.getWidth(), canvasSaveRequest.getHeight(), request.getCanvasSaveRequest(), 0L);
 
-        validateDimensions(request.getWidth(), request.getHeight());
-        Project project = Project.builder()
-                .user(user)
-                .title(request.getTitle())
-                .width(request.getWidth())
-                .height(request.getHeight())
-                .backgroundColor(request.getBackgroundColor())
-                .thumbnailUrl(request.getThumbnailUrl())
-                .isPublic(request.isPublic())
-                .status("ACTIVE")
-                .aiAnalyzed(false)
-                .build();
+        Project project;
+
+        project = Project.builder()
+            .user(user)
+            .title(request.getTitle())
+            .width(canvasSaveRequest.getWidth())
+            .height(canvasSaveRequest.getHeight())
+            .backgroundColor(request.getBackgroundColor())
+            .thumbnailUrl(request.getThumbnailUrl())
+            .isPublic(request.isPublic())
+            .status("ACTIVE")
+            .aiAnalyzed(false)
+            .build();
+        
+        if(canvasSaveRequest.getPalette() != null){
+            project.updatePaletteData(writePalette(canvasSaveRequest.getPalette()));
+        }
 
         projectRepository.save(project);
 
-        Frame defaultFrame = Frame.builder()
-                .project(project)
-                .frameOrder(0)
-                .duration(1000) // 기본 프레임 지속 시간 설정 (예: 1000ms)
-                .build();
-                
-        frameRepository.save(defaultFrame);
+        List<FrameResponse> frameResponses = new ArrayList<>(); 
+        // 프레임 및 레이어 저장 후 ProjectResponse에 CanvasResponse를 포함하여 반환
+        for (FrameSaveRequest frameRequest : canvasSaveRequest.getFrameSaveRequests()){
+            // Frame Save
+            Frame newFrame = Frame.builder()
+                    .project(project)
+                    .frameOrder(frameRequest.getFrameOrder())
+                    .duration(frameRequest.getDuration())
+                    .build();
+            Frame savedFrame = frameRepository.save(newFrame);
+            
+            // Layer Save
+            List<Layer> newLayers = frameRequest.getLayerSaveRequests().stream()
+                    .map(layerReq -> Layer.builder()
+                            .frame(savedFrame)
+                            .name(layerReq.getName())
+                            .layerOrder(layerReq.getLayerOrder())
+                            .blendMode(layerReq.getBlendMode())
+                            .isLocked(layerReq.isLocked())
+                            .isVisible(layerReq.isVisible())
+                            .opacity(layerReq.getOpacity())
+                            .fileUrl(layerReq.getFileUrl())
+                            .build())
+                    .collect(Collectors.toList());
+            List<Layer> savedLayers = layerRepository.saveAll(newLayers);
 
-        Layer defaultLayer = Layer.builder()
-                .frame(defaultFrame)
-                .name("Layer 1")
-                .layerOrder(0)
-                .blendMode("NORMAL")
-                .isLocked(false)
-                .isVisible(true)
-                .opacity(1.0f)
-                .build();
+            List<LayerResponse> layerResponses = savedLayers.stream()
+                    .map(LayerResponse::of)
+                    .collect(Collectors.toList());
 
-        layerRepository.save(defaultLayer);
-
-        List<LayerResponse> layerResponses = List.of(LayerResponse.of(defaultLayer));
-        List<FrameResponse> frameResponses = List.of(FrameResponse.of(defaultFrame, layerResponses));
-        CanvasResponse canvasResponse = CanvasResponse.of(frameResponses);
-        
+            FrameResponse frameResponse = FrameResponse.of(savedFrame, layerResponses);
+            frameResponses.add(frameResponse);
+        }
+        CanvasResponse canvasResponse = CanvasResponse.of(frameResponses);    
         return toResponse(project, canvasResponse);
     }
 
@@ -152,37 +190,12 @@ public class EditorService {
     }
 
     @Transactional
-    public ProjectResponse updateProject(Long userId, Long projectId, ProjectUpdateRequest request) {
+    public ProjectUpdateResponse updateProject(Long userId, Long projectId, ProjectUpdateRequest request) {
         Project project = getOwnedProject(userId, projectId);
         boolean isPublic = request.getIsPublic() != null ? request.getIsPublic() : project.isPublic();
-        validateDimensions(request.getWidth(), request.getHeight());
-        // Metadata resizing must not bypass the canvas save budget. Existing oversized
-        // projects can still reduce their area before saving fewer frames/layers.
-        long layerCount = frameRepository.findByProject_ProjectIdOrderByFrameOrderAsc(projectId).stream()
-                .mapToLong(frame -> layerRepository.findByFrame_FrameIdOrderByLayerOrderAsc(frame.getFrameId()).size())
-                .sum();
-        long nextArea = (long) request.getWidth() * request.getHeight();
-        long previousArea = (long) project.getWidth() * project.getHeight();
-        if (nextArea * layerCount > MAX_PROJECT_PIXELS && nextArea > previousArea) {
-            throw new CustomException(ErrorCode.INVALID_INPUT);
-        }
-        project.update(request.getTitle(), request.getWidth(), request.getHeight(), request.getThumbnailUrl(), isPublic);
-        
-        // 계층 구조로 LayerResponse -> FrameResponse -> CanvasResponse를 거쳐 ProjectResponse를 생성
-        List<Frame> frames = frameRepository.findByProject_ProjectIdOrderByFrameOrderAsc(projectId);
-        List<FrameResponse> frameResponses = frames.stream()
-                .map(f -> {
-                    List<LayerResponse> layerResponses = layerRepository
-                            .findByFrame_FrameIdOrderByLayerOrderAsc(f.getFrameId())
-                            .stream()
-                            .map(LayerResponse::of)
-                            .collect(Collectors.toList());
-                    return FrameResponse.of(f, layerResponses);
-                })
-                .collect(Collectors.toList());
-                
-        CanvasResponse canvasResponse = CanvasResponse.of(frameResponses);
-        return toResponse(project, canvasResponse);
+
+        project.updateMetaData(request.getTitle(), request.getThumbnailUrl(), isPublic);
+        return ProjectUpdateResponse.of(project);
     }
 
     @Transactional
@@ -194,7 +207,7 @@ public class EditorService {
     @Transactional
     public ProjectResponse saveCanvasData(Long userId, Long projectId, CanvasSaveRequest requests) {
         Project project = findActiveProject(projectId);
-
+    
         boolean isOwner = project.getUser().getUserId().equals(userId);
         boolean isMember = projectMemberRepository.existsByProject_ProjectIdAndUser_UserId(projectId, userId);
 
@@ -202,7 +215,26 @@ public class EditorService {
             throw new CustomException(ErrorCode.PROJECT_ACCESS_DENIED);
         }
 
-        validateResources(project.getWidth(), project.getHeight(), requests);
+        int projWidth = requests.getWidth();
+        int proHeight = requests.getHeight();
+
+        // 크기 변경·프레임 삭제 전에 DB에 저장된 전체 사용량을 계산한다.
+        long previousLayerCount = layerRepository.countByFrame_Project_ProjectId(projectId);
+        long previousPixels = (long) project.getWidth() * project.getHeight() * previousLayerCount;
+        validateResources(projWidth, proHeight, requests, previousPixels);
+
+        String nextThumbnailUrl = requests.getThumbnailUrl();
+        if (nextThumbnailUrl != null && !Objects.equals(project.getThumbnailUrl(), nextThumbnailUrl)) {
+            if (nextThumbnailUrl.isBlank()) {
+                throw new CustomException(ErrorCode.INVALID_INPUT);
+            }
+            String previousThumbnailUrl = project.getThumbnailUrl();
+            project.updateThumbnailUrl(nextThumbnailUrl);
+            if (previousThumbnailUrl != null) {
+                eventPublisher.publishEvent(new ProjectThumbnailReplaced(
+                        projectId, project.getUser().getUserId(), previousThumbnailUrl));
+            }
+        }
 
         // 팔레트: 보낸 경우에만 갱신(null이면 기존 유지)
         if (requests.getPalette() != null) {
@@ -213,11 +245,13 @@ public class EditorService {
         frameRepository.deleteByProject_ProjectId(projectId);
         frameRepository.flush();
 
+        project.updateCanvasSpec(projWidth, proHeight);
+
         List<FrameResponse> frameResponses = new ArrayList<>();
         
         // 프레임 및 레이어 저장 후 ProjectResponse에 CanvasResponse를 포함하여 반환
         for (FrameSaveRequest frameRequest : requests.getFrameSaveRequests()){
-                // Frame Save
+                // Frame 저장
                 Frame newFrame = Frame.builder()
                         .project(project)
                         .frameOrder(frameRequest.getFrameOrder())
@@ -225,7 +259,7 @@ public class EditorService {
                         .build();
                 Frame savedFrame = frameRepository.save(newFrame);
                 
-                // Layer Save
+                // Layer 저장
                 List<Layer> newLayers = frameRequest.getLayerSaveRequests().stream()
                         .map(layerReq -> Layer.builder()
                                 .frame(savedFrame)

@@ -146,9 +146,13 @@ public enum ErrorCode {
     SHADE_BODY_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "요청이 너무 큽니다."),
     SHADE_TOO_MANY_REQUESTS(HttpStatus.TOO_MANY_REQUESTS, "명암 제안은 5초에 한 번 요청할 수 있습니다. 잠시 후 다시 시도해 주세요."),
     SHADE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "명암 제안 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."),
-    INBETWEEN_IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "중간 동작 제안은 128×128 이하 캔버스만 할 수 있습니다."),
+    // AI — 중간 동작(가운데 프레임 생성, 작업 번호 방식)
+    INBETWEEN_IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "중간 프레임 만들기는 긴 변 124칸 이하 캔버스만 할 수 있습니다."),
     INBETWEEN_SIZE_MISMATCH(HttpStatus.BAD_REQUEST, "두 프레임의 캔버스 크기가 같아야 합니다."),
-    INBETWEEN_TOO_MANY_REQUESTS(HttpStatus.TOO_MANY_REQUESTS, "중간 동작 제안은 5초에 한 번 요청할 수 있습니다. 잠시 후 다시 시도해 주세요."),
+    INBETWEEN_JOB_ACTIVE(HttpStatus.TOO_MANY_REQUESTS, "이미 만들고 있는 중간 프레임이 있습니다. 끝난 뒤 다시 눌러 주세요."),
+    INBETWEEN_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "중간 프레임을 만드는 사람이 많습니다. 잠시 후 다시 시도해 주세요."),
+    INBETWEEN_JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "만들던 작업을 찾을 수 없습니다. 다시 만들어 주세요."),
+    INBETWEEN_FAILED(HttpStatus.BAD_GATEWAY, "중간 프레임을 만들지 못했습니다. 다시 시도해 주세요."),
     INBETWEEN_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "중간 동작 제안 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
 
     private final HttpStatus status;

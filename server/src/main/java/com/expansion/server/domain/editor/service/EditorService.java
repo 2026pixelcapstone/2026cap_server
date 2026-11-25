@@ -194,7 +194,8 @@ public class EditorService {
         Project project = getOwnedProject(userId, projectId);
         boolean isPublic = request.getIsPublic() != null ? request.getIsPublic() : project.isPublic();
 
-        project.updateMetaData(request.getTitle(), request.getThumbnailUrl(), isPublic);
+        project.updateMetaData(request.getTitle(), isPublic);
+        replaceThumbnail(project, request.getThumbnailUrl());
         return ProjectUpdateResponse.of(project);
     }
 
@@ -223,18 +224,7 @@ public class EditorService {
         long previousPixels = (long) project.getWidth() * project.getHeight() * previousLayerCount;
         validateResources(projWidth, proHeight, requests, previousPixels);
 
-        String nextThumbnailUrl = requests.getThumbnailUrl();
-        if (nextThumbnailUrl != null && !Objects.equals(project.getThumbnailUrl(), nextThumbnailUrl)) {
-            if (nextThumbnailUrl.isBlank()) {
-                throw new CustomException(ErrorCode.INVALID_INPUT);
-            }
-            String previousThumbnailUrl = project.getThumbnailUrl();
-            project.updateThumbnailUrl(nextThumbnailUrl);
-            if (previousThumbnailUrl != null) {
-                eventPublisher.publishEvent(new ProjectThumbnailReplaced(
-                        projectId, project.getUser().getUserId(), previousThumbnailUrl));
-            }
-        }
+        replaceThumbnail(project, requests.getThumbnailUrl());
 
         // 팔레트: 보낸 경우에만 갱신(null이면 기존 유지)
         if (requests.getPalette() != null) {
@@ -352,6 +342,23 @@ public class EditorService {
         } catch (JacksonException e) {
             log.warn("프로젝트 팔레트 읽기 실패 — 무시: {}", e.getMessage());
             return null;
+        }
+    }
+
+    private void replaceThumbnail(Project project, String nextThumbnailUrl) {
+        String previousUrl = project.getThumbnailUrl();
+        if (nextThumbnailUrl == null || Objects.equals(previousUrl, nextThumbnailUrl)) {
+            return;
+        }
+        if (nextThumbnailUrl.isBlank()) {
+            throw new CustomException(ErrorCode.INVALID_INPUT);
+        }
+
+        project.updateThumbnailUrl(nextThumbnailUrl);
+        // 썸네일을 저장한다는 이벤트 전파
+        if (previousUrl != null && !previousUrl.isBlank()) {
+            eventPublisher.publishEvent(new ProjectThumbnailReplaced(
+                    project.getProjectId(), project.getUser().getUserId(), previousUrl));
         }
     }
 

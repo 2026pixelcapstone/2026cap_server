@@ -103,9 +103,8 @@ public class Project {
         this.updatedAt = LocalDateTime.now();
     }
 
-    public void updateMetaData(String title, String thumbnailUrl, boolean isPublic) {
+    public void updateMetaData(String title, boolean isPublic) {
         if (title != null) this.title = title;
-        if (thumbnailUrl != null) this.thumbnailUrl = thumbnailUrl;
         this.isPublic = isPublic;
     }
 

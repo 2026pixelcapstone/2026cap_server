@@ -19,7 +19,7 @@ import java.util.Set;
 /**
  * 가운데 프레임 생성 — 자체 생성 모델 파이썬 서비스(ml/serve /inbetween/jobs) 호출 클라이언트.
  *
- * <p>명암(ShadeModelClient)과 주소를 따로 둠: 생성은 GPU가 있는 기계(배포 서버 1050·학교 3090 등)로 옮길 수 있게
+ * <p>명암(ShadeModelClient)과 주소를 따로 둠: 생성은 GPU가 있는 기계(학교 3090 등)로 옮길 수 있게
  * {@code inbetween.base-url}만 바꾸면 되도록. 다른 기계에서 부르면 {@code inbetween.key}를 X-PP-Key 헤더로 보냄
  * (파이썬은 PP_KEY가 있을 때만 검사). 생성은 오래 걸려(1~2분) 요청 한 번에 기다리지 않고
  * 작업을 만든 뒤 상태를 따로 물음 → 두 호출 모두 짧아 시한 10초.

@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Size;
  *
  * @param imageA    앞 키프레임 PNG base64(data URL 접두어 허용), 긴 변 124칸 이하
  * @param imageC    뒤 키프레임 PNG base64, A와 같은 캔버스 크기
- * @param candidate 몇 번째 후보인지(0부터). 파이썬이 % 3으로 모델을 고름(0 v8 · 1 v7 · 2 v6)
+ * @param candidate 몇 번째 후보인지(0부터). 파이썬이 % 3으로 모델을 고름(0 v9 점 궤적 · 1 v8 뼈대 · 2 v7)
  */
 public record InbetweenJobRequest(
         @NotBlank(message = "앞 프레임 이미지가 필요합니다.")

@@ -7,7 +7,7 @@ package com.expansion.server.domain.ai.dto;
  * @param status    queued(대기) · running(만드는 중) · done(완료) · failed(실패)
  * @param ahead     queued일 때 내 앞에 있는 작업 수
  * @param image     done일 때 가운데 프레임 PNG base64(A와 같은 캔버스 크기)
- * @param model     done일 때 실제로 쓴 모델(v8_14000 · v7_12000 · v6_14000)
+ * @param model     done일 때 실제로 쓴 모델(v9_14000 · v8_14000 · v7_12000)
  * @param elapsedMs done일 때 생성에 걸린 시간(ms)
  */
 public record InbetweenJobResponse(

@@ -1,14 +1,14 @@
 package com.expansion.server.domain.ai.service;
 
-import com.expansion.server.domain.ai.client.InbetweenModelClient;
-import com.expansion.server.domain.ai.client.InbetweenModelClient.PyJob;
 import com.expansion.server.domain.ai.dto.InbetweenJobRequest;
 import com.expansion.server.domain.ai.dto.InbetweenJobResponse;
+import com.expansion.server.domain.ai.dto.InbetweenWorkerJob;
+import com.expansion.server.domain.ai.dto.InbetweenWorkerResult;
 import com.expansion.server.global.exception.CustomException;
 import com.expansion.server.global.exception.ErrorCode;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.imageio.ImageIO;
@@ -17,38 +17,80 @@ import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.Iterator;
-import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 
 /**
- * 가운데 프레임 생성 — 키프레임 두 장을 검사해 파이썬 생성 서비스에 작업으로 넘기고, 상태를 대신 물어 줌.
+ * 가운데 프레임 생성 — '일 가져가기' 방식(11-26).
  *
- * <p>검사(파이썬에 닿기 전): base64·PNG 머리, 두 장 모두 긴 변 124칸 이하(픽셀은 풀지 않고 머리에서 크기만), 같은 캔버스 크기.
- * <p>사용자당 진행 중 작업 1개(파이썬은 GPU로 한 번에 하나). 작업 번호는 만든 사람만 조회(남의 번호는 없는 것처럼 404).
- * 작업 표는 이 서버 메모리(1시간) — 다시 켜지면 진행 중 작업은 404 → 화면에서 다시 만들기.
+ * <p>생성 GPU(학교 3090)는 학내망 주소라 이 서버가 부를 수 없음 → 작업은 이 서버 메모리 대기열에 쌓고,
+ * 작업기(ml/serve/worker.py)가 몇 초마다 claim으로 가져가 생성한 뒤 result로 올림. 사용자 화면은 상태만 물음.
+ *
+ * <p>규칙: 입력은 PNG·긴 변 124칸 이하·같은 크기(픽셀은 풀지 않고 머리에서 크기만), 사용자당 진행 중 1개,
+ * 전체 진행 중 8개, 작업기가 30초 넘게 안 물었으면 바로 503(꺼져 있음), 대기 5분·생성 5분 넘으면 실패, 끝난 결과 1시간 보관.
+ * 작업 번호는 만든 사람만 조회(남의 번호는 없는 것처럼 404). 서버가 다시 켜지면 진행 중 작업은 사라짐(화면에서 다시 만들기).
+ * 서버 1대 전제(메모리 대기열).
  */
 @Slf4j
 @Service
 public class InbetweenService {
 
-    static final int MAX_SIDE = 124;                       // 학습 데이터 상한(ml/serve/gen.py MAX_SIDE와 같음)
-    private static final Duration KEEP = Duration.ofHours(1);         // 파이썬 결과 보관(KEEP_SEC)과 같음
-    private static final Duration ACTIVE_MAX = Duration.ofMinutes(10); // 상태를 안 물어도 이 뒤엔 잠금이 풀림
-    private static final String RESERVING = "";                         // 작업 번호 받기 전 자리 잡기
-    private static final Set<String> STATUSES = Set.of("queued", "running", "done", "failed");
+    static final int MAX_SIDE = 124;                                    // 학습 데이터 상한(ml/serve/gen.py와 같음)
+    static final int MAX_ACTIVE = 8;
+    static final Duration WORKER_ALIVE = Duration.ofSeconds(30);        // 작업기는 2초마다 물음
+    static final Duration QUEUE_MAX = Duration.ofMinutes(5);
+    static final Duration RUN_MAX = Duration.ofMinutes(5);              // 3090 첫 작업 92초(모델 올리기 포함)
+    static final Duration KEEP = Duration.ofHours(1);
+    static final int MAX_JOBS = 500;                                    // 끝난 것까지 들고 있는 상한(메모리)
 
-    private record JobInfo(Long userId, int w, int h) {
+    private static final class Job {
+        final String id;
+        final Long userId;
+        final int w, h, candidate;
+        final Instant created;
+        String imageA, imageC;     // 가져간 뒤에는 버림
+        String status = "queued";  // queued · running · done · failed
+        Instant claimed, finished;
+        String image, model;
+        Long elapsedMs;
+
+        Job(String id, Long userId, int w, int h, int candidate, String a, String c, Instant created) {
+            this.id = id; this.userId = userId; this.w = w; this.h = h; this.candidate = candidate;
+            this.imageA = a; this.imageC = c; this.created = created;
+        }
+
+        boolean active() {
+            return "queued".equals(status) || "running".equals(status);
+        }
     }
 
-    private final InbetweenModelClient client;
-    private final Cache<String, JobInfo> owners = Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(KEEP).build();
-    private final Cache<Long, String> active = Caffeine.newBuilder().maximumSize(10_000).expireAfterWrite(ACTIVE_MAX).build();
+    private final boolean enabled;
+    private final byte[] workerKey;
+    private final Clock clock;
+    private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();   // 넣은 순서 = 처리 순서
+    private Instant workerSeen = Instant.EPOCH;
 
-    public InbetweenService(InbetweenModelClient client) {
-        this.client = client;
+    @Autowired
+    public InbetweenService(@Value("${inbetween.enabled:false}") boolean enabled,
+                            @Value("${inbetween.worker-key:}") String workerKey) {
+        this(enabled, workerKey, Clock.systemUTC());
     }
+
+    InbetweenService(boolean enabled, String workerKey, Clock clock) {
+        this.enabled = enabled;
+        this.workerKey = workerKey.getBytes(StandardCharsets.UTF_8);
+        this.clock = clock;
+    }
+
+    // ---------------- 사용자(에디터) ----------------
 
     public InbetweenJobResponse create(Long userId, InbetweenJobRequest req) {
         String a = strip(req.imageA());
@@ -58,92 +100,118 @@ public class InbetweenService {
         if (sa[0] != sc[0] || sa[1] != sc[1]) {
             throw new CustomException(ErrorCode.INBETWEEN_SIZE_MISMATCH);
         }
-        reserve(userId);
-        String jobId;
-        try {
-            jobId = client.createJob(a, c, req.candidate());
-        } catch (RuntimeException e) {
-            active.asMap().remove(userId, RESERVING);
-            throw e;
+        synchronized (this) {
+            Instant now = clock.instant();
+            sweep(now);
+            if (!enabled || workerSeen.plus(WORKER_ALIVE).isBefore(now)) {
+                throw new CustomException(ErrorCode.INBETWEEN_UNAVAILABLE);
+            }
+            if (jobs.values().stream().anyMatch(j -> j.active() && j.userId.equals(userId))) {
+                throw new CustomException(ErrorCode.INBETWEEN_JOB_ACTIVE);
+            }
+            if (jobs.values().stream().filter(Job::active).count() >= MAX_ACTIVE) {
+                throw new CustomException(ErrorCode.INBETWEEN_BUSY);
+            }
+            String id = UUID.randomUUID().toString().replace("-", "");
+            jobs.put(id, new Job(id, userId, sa[0], sa[1], req.candidate(), a, c, now));
+            return InbetweenJobResponse.queued(id);
         }
-        owners.put(jobId, new JobInfo(userId, sa[0], sa[1]));
-        active.put(userId, jobId);
-        return InbetweenJobResponse.queued(jobId);
     }
 
-    public InbetweenJobResponse get(Long userId, String jobId) {
-        JobInfo info = jobId.matches("[0-9a-f]{32}") ? owners.getIfPresent(jobId) : null;
-        if (info == null || !info.userId().equals(userId)) {
+    public synchronized InbetweenJobResponse get(Long userId, String jobId) {
+        sweep(clock.instant());
+        Job j = jobs.get(jobId);
+        if (j == null || !j.userId.equals(userId)) {
             throw new CustomException(ErrorCode.INBETWEEN_JOB_NOT_FOUND);
         }
-        PyJob j;
-        try {
-            j = client.getJob(jobId);
-        } catch (CustomException e) {
-            if (e.getErrorCode() == ErrorCode.INBETWEEN_JOB_NOT_FOUND) {
-                release(userId, jobId);
+        return switch (j.status) {
+            case "queued" -> {
+                int ahead = (int) jobs.values().stream()
+                        .filter(x -> x.active() && x.created.isBefore(j.created)).count();
+                yield new InbetweenJobResponse(j.id, "queued", ahead, null, null, null);
             }
-            throw e;
-        }
-        if (j.status() == null || !STATUSES.contains(j.status())) {
-            throw new CustomException(ErrorCode.AI_SUGGEST_FAILED);
-        }
-        return switch (j.status()) {
-            case "queued" -> new InbetweenJobResponse(jobId, "queued", j.ahead() == null ? 0 : j.ahead(), null, null, null);
-            case "running" -> new InbetweenJobResponse(jobId, "running", null, null, null, null);
-            case "failed" -> {
-                release(userId, jobId);
-                log.warn("[AI] 중간 프레임 생성 실패 job={}: {}", jobId, j.error());
-                yield new InbetweenJobResponse(jobId, "failed", null, null, null, null);
-            }
-            default -> {   // done — 모양이 어긋나면 화면에 이상한 프레임을 넣지 않게 막음
-                release(userId, jobId);
-                if (j.image() == null || j.image().isBlank()) {
-                    throw new CustomException(ErrorCode.INBETWEEN_FAILED);
-                }
-                int[] s;
-                try {
-                    s = pngSize(j.image());
-                } catch (CustomException e) {
-                    throw new CustomException(ErrorCode.INBETWEEN_FAILED, e);
-                }
-                if (s[0] != info.w() || s[1] != info.h()) {
-                    log.error("[AI] 중간 프레임 크기 불일치 job={}: {}×{} ≠ {}×{}", jobId, s[0], s[1], info.w(), info.h());
-                    throw new CustomException(ErrorCode.INBETWEEN_FAILED);
-                }
-                yield new InbetweenJobResponse(jobId, "done", null, j.image(), j.model(), j.elapsedMs());
-            }
+            case "done" -> new InbetweenJobResponse(j.id, "done", null, j.image, j.model, j.elapsedMs);
+            default -> new InbetweenJobResponse(j.id, j.status, null, null, null, null);
         };
     }
 
-    /** 사용자당 진행 중 1개. 앞 작업이 이미 끝났는데(화면을 닫아) 잠금만 남았으면 파이썬에 물어 풀어 줌 */
-    private void reserve(Long userId) {
-        String prev = active.asMap().putIfAbsent(userId, RESERVING);
-        if (prev == null) {
-            return;
-        }
-        if (RESERVING.equals(prev) || stillRunning(prev)) {
-            throw new CustomException(ErrorCode.INBETWEEN_JOB_ACTIVE);
-        }
-        if (!active.asMap().replace(userId, prev, RESERVING)) {   // 그 사이 다른 요청이 자리를 잡음
-            throw new CustomException(ErrorCode.INBETWEEN_JOB_ACTIVE);
+    // ---------------- 작업기(학교 3090) ----------------
+
+    /** X-PP-Worker-Key 확인(시간이 같게 비교). 키를 설정하지 않았으면 모두 거절 */
+    public void checkWorker(String key) {
+        if (workerKey.length == 0 || key == null
+                || !MessageDigest.isEqual(workerKey, key.getBytes(StandardCharsets.UTF_8))) {
+            throw new CustomException(ErrorCode.UNAUTHORIZED);
         }
     }
 
-    private boolean stillRunning(String jobId) {
-        try {
-            String st = client.getJob(jobId).status();
-            return "queued".equals(st) || "running".equals(st);
-        } catch (CustomException e) {
-            if (e.getErrorCode() == ErrorCode.INBETWEEN_JOB_NOT_FOUND) {
-                return false;
+    /** 가장 먼저 들어온 대기 작업을 넘김(없으면 null). 묻는 것 자체가 '작업기 살아 있음' 신호 */
+    public synchronized InbetweenWorkerJob claim() {
+        Instant now = clock.instant();
+        workerSeen = now;
+        sweep(now);
+        for (Job j : jobs.values()) {
+            if ("queued".equals(j.status)) {
+                j.status = "running";
+                j.claimed = now;
+                InbetweenWorkerJob out = new InbetweenWorkerJob(j.id, j.imageA, j.imageC, j.candidate);
+                j.imageA = j.imageC = null;
+                return out;
             }
-            throw e;
+        }
+        return null;
+    }
+
+    public void result(String jobId, InbetweenWorkerResult res) {
+        boolean failed = res.error() != null && !res.error().isBlank();
+        int[] s = null;
+        if (!failed) {
+            if (res.image() == null || res.image().isBlank()) {
+                throw new CustomException(ErrorCode.INVALID_INPUT);
+            }
+            s = pngSize(res.image());
+        }
+        synchronized (this) {
+            sweep(clock.instant());
+            Job j = jobs.get(jobId);
+            if (j == null || !"running".equals(j.status)) {          // 이미 시간 초과로 끝났거나 없음
+                throw new CustomException(ErrorCode.INBETWEEN_JOB_NOT_FOUND);
+            }
+            j.finished = clock.instant();
+            if (failed) {
+                j.status = "failed";
+                log.warn("[AI] 중간 프레임 생성 실패 job={}: {}", jobId, res.error());
+            } else if (s[0] != j.w || s[1] != j.h) {
+                j.status = "failed";
+                log.error("[AI] 중간 프레임 크기 불일치 job={}: {}×{} ≠ {}×{}", jobId, s[0], s[1], j.w, j.h);
+                throw new CustomException(ErrorCode.INBETWEEN_FAILED);
+            } else {
+                j.status = "done";
+                j.image = res.image();
+                j.model = res.model();
+                j.elapsedMs = res.elapsedMs();
+            }
         }
     }
 
-    private void release(Long userId, String jobId) {
-        active.asMap().remove(userId, jobId);
+    /** 시간 초과 → 실패, 오래된 끝난 작업 → 지움 */
+    private void sweep(Instant now) {
+        for (Job j : jobs.values()) {
+            if ("queued".equals(j.status) && j.created.plus(QUEUE_MAX).isBefore(now)
+                    || "running".equals(j.status) && j.claimed.plus(RUN_MAX).isBefore(now)) {
+                log.warn("[AI] 중간 프레임 시간 초과 job={} ({})", j.id, j.status);
+                j.status = "failed";
+                j.finished = now;
+                j.imageA = j.imageC = null;
+            }
+        }
+        jobs.values().removeIf(j -> !j.active() && j.finished.plus(KEEP).isBefore(now));
+        Iterator<Map.Entry<String, Job>> it = jobs.entrySet().iterator();
+        while (jobs.size() > MAX_JOBS && it.hasNext()) {                // 넘치면 끝난 것부터 오래된 순으로
+            if (!it.next().getValue().active()) {
+                it.remove();
+            }
+        }
     }
 
     private String strip(String s) {

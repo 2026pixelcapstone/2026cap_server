@@ -153,7 +153,14 @@ public enum ErrorCode {
     INBETWEEN_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "중간 프레임을 만드는 사람이 많습니다. 잠시 후 다시 시도해 주세요."),
     INBETWEEN_JOB_NOT_FOUND(HttpStatus.NOT_FOUND, "만들던 작업을 찾을 수 없습니다. 다시 만들어 주세요."),
     INBETWEEN_FAILED(HttpStatus.BAD_GATEWAY, "중간 프레임을 만들지 못했습니다. 다시 시도해 주세요."),
-    INBETWEEN_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "중간 동작 제안 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
+    INBETWEEN_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "중간 동작 제안 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    // AI — AI 명암 후보(명암 S1 생성 모델, 중간 동작과 같은 작업기·대기열)
+    SHADE_GEN_IMAGE_TOO_LARGE(HttpStatus.BAD_REQUEST, "AI 명암 후보는 긴 변 124칸 이하 그림만 만들 수 있습니다."),
+    SHADE_GEN_BAD_ANGLE(HttpStatus.BAD_REQUEST, "AI 명암 후보는 빛이 왼쪽 위·위·오른쪽 위일 때만 만들 수 있습니다."),
+    SHADE_GEN_JOB_ACTIVE(HttpStatus.TOO_MANY_REQUESTS, "이미 만들고 있는 AI 명암 후보가 있습니다. 끝난 뒤 다시 눌러 주세요."),
+    SHADE_GEN_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "AI 생성을 기다리는 사람이 많습니다. 잠시 후 다시 시도해 주세요."),
+    SHADE_GEN_FAILED(HttpStatus.BAD_GATEWAY, "AI 명암 후보를 만들지 못했습니다. 다시 시도해 주세요."),
+    SHADE_GEN_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI 명암 후보 서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.");
 
     private final HttpStatus status;
     private final String message;

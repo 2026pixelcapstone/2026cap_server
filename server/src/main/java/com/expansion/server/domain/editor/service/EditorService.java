@@ -240,7 +240,9 @@ public class EditorService {
 
         // 크기 변경·프레임 삭제 전에 DB에 저장된 전체 사용량을 계산한다.
         List<Long> previousLayerCounts = frameRepository.countLayersByProject(projectId);
-        long previousLayerCount = previousLayerCounts.stream().mapToLong(Long::longValue).sum();
+        long previousLayerCount = previousLayerCounts.stream()
+                .mapToLong(count -> Objects.requireNonNull(count).longValue())
+                .sum();
         BigInteger previousPixels = pixelUsage(project.getWidth(), project.getHeight(), previousLayerCount);
         validateResources(projWidth, proHeight, requests, previousPixels, previousLayerCounts);
 

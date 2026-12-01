@@ -98,6 +98,8 @@ public class SecurityConfig {
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll()
                         // WebSocket 핸드셰이크 — 실제 인증은 STOMP CONNECT 인터셉터에서 처리
                         .requestMatchers("/ws/**").permitAll()
+                        // 가운데 프레임 작업기(학교 3090) — 로그인 대신 X-PP-Worker-Key를 컨트롤러가 매번 확인
+                        .requestMatchers(HttpMethod.POST, "/api/ai/inbetween/worker/**").permitAll()
                         // 관리자 전용
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         // 나머지 로그인 필수

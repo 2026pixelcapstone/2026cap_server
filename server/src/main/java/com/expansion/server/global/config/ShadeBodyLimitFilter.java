@@ -21,7 +21,8 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 명암 제안(POST /api/ai/shade-suggest)·중간 프레임 작업 만들기(POST /api/ai/inbetween/jobs, 그림 2장)·작업기 결과 올리기만 요청 본문 상한 — 큰 그림 폭탄 방어 첫 겹.
+ * 명암 제안(POST /api/ai/shade-suggest)·중간 프레임 작업 만들기(POST /api/ai/inbetween/jobs, 그림 2장)·AI 명암 후보 작업 만들기
+ * (POST /api/ai/shade-gen/jobs, 그림 1장)·작업기 묻기·결과 올리기만 요청 본문 상한 — 큰 그림 폭탄 방어 첫 겹.
  *
  * <p>스프링은 JSON 본문에 기본 상한이 없어 거대한 본문을 통째로 메모리에 읽은 뒤에야 DTO 검사를 한다.
  * Content-Length가 크면 읽기 전에, 없거나 거짓이면(조각 전송) 읽는 도중 넘는 순간 413.
@@ -32,6 +33,8 @@ public class ShadeBodyLimitFilter extends OncePerRequestFilter {
 
     static final String PATH = "/api/ai/shade-suggest";
     static final String INBETWEEN_PATH = "/api/ai/inbetween/jobs";
+    static final String SHADE_GEN_PATH = "/api/ai/shade-gen/jobs";
+    static final String CLAIM_PATH = "/api/ai/inbetween/worker/claim";   // 작업기 묻기(본문은 종류 목록뿐 — 같은 상한)
     static final int MAX_BODY = 300_000;   // 128×128 PNG base64는 최악도 약 9만 자
     static final int MAX_BODY_INBETWEEN = 500_000;   // 그림 2장
 
@@ -42,6 +45,7 @@ public class ShadeBodyLimitFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
         return !("POST".equals(request.getMethod()) && (PATH.equals(uri) || INBETWEEN_PATH.equals(uri)
+                || SHADE_GEN_PATH.equals(uri) || CLAIM_PATH.equals(uri)
                 || (uri.startsWith(WORKER_PREFIX) && uri.endsWith("/result"))));
     }
 

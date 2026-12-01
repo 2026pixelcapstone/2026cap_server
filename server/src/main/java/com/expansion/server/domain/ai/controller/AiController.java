@@ -6,6 +6,8 @@ import com.expansion.server.domain.ai.dto.InbetweenJobRequest;
 import com.expansion.server.domain.ai.dto.InbetweenJobResponse;
 import com.expansion.server.domain.ai.dto.PaletteSuggestRequest;
 import com.expansion.server.domain.ai.dto.PaletteSuggestResponse;
+import com.expansion.server.domain.ai.dto.ShadeGenJobRequest;
+import com.expansion.server.domain.ai.dto.ShadeGenJobResponse;
 import com.expansion.server.domain.ai.dto.ShadeSuggestRequest;
 import com.expansion.server.domain.ai.dto.ShadeSuggestResponse;
 import com.expansion.server.domain.ai.dto.TagPaletteRequest;
@@ -89,5 +91,24 @@ public class AiController {
             @AuthenticationPrincipal Long userId,
             @PathVariable String jobId) {
         return ApiResponse.ok(inbetweenService.get(userId, jobId));
+    }
+
+    /**
+     * AI 명암 후보 만들기 — 명암 S1 생성 모델(1분 안팎이라 작업 번호로 돌려줌). 빛 135·90·45만.
+     * 가운데 프레임과 같은 작업기·대기열(InbetweenService), 본문 상한은 ShadeBodyLimitFilter.
+     */
+    @PostMapping("/shade-gen/jobs")
+    public ApiResponse<ShadeGenJobResponse> createShadeGenJob(
+            @AuthenticationPrincipal Long userId,
+            @Valid @RequestBody ShadeGenJobRequest request) {
+        return ApiResponse.ok(inbetweenService.createShade(userId, request));
+    }
+
+    /** AI 명암 후보 작업 상태 — 만든 사람만(남의 번호는 404). done이면 단계 문자열·재질 색 계열 포함 */
+    @GetMapping("/shade-gen/jobs/{jobId}")
+    public ApiResponse<ShadeGenJobResponse> getShadeGenJob(
+            @AuthenticationPrincipal Long userId,
+            @PathVariable String jobId) {
+        return ApiResponse.ok(inbetweenService.getShade(userId, jobId));
     }
 }

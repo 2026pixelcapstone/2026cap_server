@@ -31,10 +31,10 @@ public class EditorController {
 
     @PostMapping("/projects")
     @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<ProjectResponse> createProject(
+    public ApiResponse<ProjectResponse> createProjectWithCanvas(
             @AuthenticationPrincipal Long userId,
             @Valid @RequestBody ProjectCreateRequest request) {
-        return ApiResponse.ok(editorService.createProject(userId, request));
+        return ApiResponse.ok(editorService.createProjectWithCanvas(userId, request));
     }
 
     @GetMapping("/projects/{projectId}")
@@ -45,7 +45,7 @@ public class EditorController {
     }
 
     @PatchMapping("/projects/{projectId}")
-    public ApiResponse<ProjectResponse> updateProject(
+    public ApiResponse<ProjectUpdateResponse> updateProject(
             @AuthenticationPrincipal Long userId,
             @PathVariable Long projectId,
             @Valid @RequestBody ProjectUpdateRequest request) {

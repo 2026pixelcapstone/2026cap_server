@@ -9,6 +9,8 @@ import java.util.Optional;
 
 public interface ProjectRepository extends JpaRepository<Project, Long> {
 
+    boolean existsByThumbnailUrl(String thumbnailUrl);
+
     Page<Project> findByUser_UserIdAndStatus(Long userId, String status, Pageable pageable);
 
     Optional<Project> findByProjectIdAndUser_UserId(Long projectId, Long userId);

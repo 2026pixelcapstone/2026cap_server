@@ -16,15 +16,15 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Component
 @RequiredArgsConstructor
 public class ProjectThumbnailCleanupListener {
-    private final ObjectProvider<R2Uploader> uploaderProvider;
+    private final ObjectProvider<R2Uploader> uploaderProvider; // 실제로 필요한 경우에만 R2Uploader를 주입받도록 ObjectProvider 사용
     private final ProjectRepository projectRepository;
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT) // 트랜잭션 커밋 후에 실행되도록 설정
+    @Transactional(propagation = Propagation.REQUIRES_NEW) // 새로운 트랜잭션에서 실행되도록 설정
     public void cleanup(ProjectThumbnailReplaced event) {
         try {
             R2Uploader uploader = uploaderProvider.getIfAvailable();
-            // 공유 갤러리·에셋 파일과 과거 경로는 자동 삭제하지 않는다.
+            // 삭제할 파일이 허용된 경로에 있고, 해당 파일이 현재 프로젝트의 썸네일로 사용되지 않는 경우에만 삭제
             if (uploader == null || !uploader.isOwnUpload(
                     event.previousUrl(), event.ownerId(), UploadFolder.PROJECT_THUMBNAILS)) {
                 return;

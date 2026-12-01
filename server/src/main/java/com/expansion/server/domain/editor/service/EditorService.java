@@ -25,6 +25,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigInteger;
+import java.util.Comparator;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
@@ -58,20 +60,20 @@ public class EditorService {
     // 레이어 목록의 유효성 검증
     private static void validateLayers(List<LayerSaveRequest> layers){
         if(layers == null || layers.isEmpty() 
-                || layers.size() > MAX_FRAME_LAYERS 
                 || layers.stream().anyMatch(Objects::isNull)){
             throw new CustomException(ErrorCode.INVALID_INPUT);
         }
     }
 
-    private static void validateResources(int width, int height, CanvasSaveRequest request, long previousPixels) {
+    static void validateResources(int width, int height, CanvasSaveRequest request, BigInteger previousPixels, List<Long> previousLayerCounts) {
         validateDimensions(width, height);
 
         var frames = request.getFrameSaveRequests();
-        if (frames == null || frames.isEmpty() || frames.size() > MAX_PROJECT_FRAMES) {
+        if (frames == null || frames.isEmpty() || frames.size() > Math.max(MAX_PROJECT_FRAMES, previousLayerCounts.size())) {
             throw new CustomException(ErrorCode.INVALID_INPUT);
         }
 
+        List<Long> nextLayerCounts = new ArrayList<>();
         long layers = 0;
         for (var frame : frames) {
             if (frame == null) {
@@ -79,16 +81,33 @@ public class EditorService {
             }
             var frameLayer = frame.getLayerSaveRequests();
             validateLayers(frameLayer);
+            nextLayerCounts.add((long) frameLayer.size());
             layers += frameLayer.size();
         }
         
-        // 기존 초과 작품은 사용량 유지·축소를 허용한다.
-        // 나눗셈으로 비교해 면적 × 레이어 수의 long 오버플로를 방지한다.
-        long nextArea = (long) width * height;
-        long allowedPixels = Math.max(MAX_PROJECT_PIXELS, previousPixels);
-        if (nextArea > allowedPixels / layers) {
+        // 전체 교체 요청에는 프레임 ID가 없을 수 있다. 순위별로 비교해 순서 변경을
+        // 허용하면서 초과 레이어 수와 초과 프레임 수의 증가를 막는다.
+        List<Long> previousSorted = previousLayerCounts.stream()
+                .sorted(Comparator.reverseOrder()).toList();
+        nextLayerCounts.sort(Comparator.reverseOrder());
+        for (int i = 0; i < nextLayerCounts.size(); i++) {
+            long previous = i < previousSorted.size() ? previousSorted.get(i) : 0L;
+            if (nextLayerCounts.get(i) > Math.max(MAX_FRAME_LAYERS, previous)) {
+                throw new CustomException(ErrorCode.INVALID_INPUT);
+            }
+        }
+
+        // 과거 데이터의 기존 사용량과 새 사용량 모두 오버플로 없이 비교한다.
+        BigInteger nextPixels = pixelUsage(width, height, layers);
+        BigInteger allowedPixels = previousPixels.max(BigInteger.valueOf(MAX_PROJECT_PIXELS));
+        if (nextPixels.compareTo(allowedPixels) > 0) {
             throw new CustomException(ErrorCode.INVALID_INPUT);
         }
+    }
+
+    static BigInteger pixelUsage(int width, int height, long layers) {
+        return BigInteger.valueOf(width).multiply(BigInteger.valueOf(height))
+                .multiply(BigInteger.valueOf(layers));
     }
 
     @Transactional
@@ -98,7 +117,7 @@ public class EditorService {
         EmailVerificationGuard.assertVerified(user);   // 소프트 게이트 — 미인증 시 프로젝트 생성 불가
         
         CanvasSaveRequest canvasSaveRequest = request.getCanvasSaveRequest();
-        validateResources(canvasSaveRequest.getWidth(), canvasSaveRequest.getHeight(), request.getCanvasSaveRequest(), 0L);
+        validateResources(canvasSaveRequest.getWidth(), canvasSaveRequest.getHeight(), request.getCanvasSaveRequest(), BigInteger.ZERO, List.of());
 
         Project project;
 
@@ -195,7 +214,7 @@ public class EditorService {
         boolean isPublic = request.getIsPublic() != null ? request.getIsPublic() : project.isPublic();
 
         project.updateMetaData(request.getTitle(), isPublic);
-        replaceThumbnail(project, request.getThumbnailUrl());
+        replaceThumbnail(project, request.getThumbnailUrl()); // 썸네일 교체 시 이벤트 전파
         return ProjectUpdateResponse.of(project);
     }
 
@@ -220,9 +239,10 @@ public class EditorService {
         int proHeight = requests.getHeight();
 
         // 크기 변경·프레임 삭제 전에 DB에 저장된 전체 사용량을 계산한다.
-        long previousLayerCount = layerRepository.countByFrame_Project_ProjectId(projectId);
-        long previousPixels = (long) project.getWidth() * project.getHeight() * previousLayerCount;
-        validateResources(projWidth, proHeight, requests, previousPixels);
+        List<Long> previousLayerCounts = frameRepository.countLayersByProject(projectId);
+        long previousLayerCount = previousLayerCounts.stream().mapToLong(Long::longValue).sum();
+        BigInteger previousPixels = pixelUsage(project.getWidth(), project.getHeight(), previousLayerCount);
+        validateResources(projWidth, proHeight, requests, previousPixels, previousLayerCounts);
 
         replaceThumbnail(project, requests.getThumbnailUrl());
 
@@ -345,6 +365,7 @@ public class EditorService {
         }
     }
 
+    /** 프로젝트 썸네일 교체 시 이벤트 전파 */
     private void replaceThumbnail(Project project, String nextThumbnailUrl) {
         String previousUrl = project.getThumbnailUrl();
         if (nextThumbnailUrl == null || Objects.equals(previousUrl, nextThumbnailUrl)) {
@@ -355,8 +376,10 @@ public class EditorService {
         }
 
         project.updateThumbnailUrl(nextThumbnailUrl);
-        // 썸네일을 저장한다는 이벤트 전파
+
+        // 이전 썸네일이 있으면 삭제 이벤트를 발행한다. (공유 갤러리·에셋 파일과 과거 경로는 자동 삭제하지 않는다.)
         if (previousUrl != null && !previousUrl.isBlank()) {
+            // 삭제 이벤트는 트랜잭션 커밋 후에 실행되도록 설정되어 있으므로, 여기서 바로 삭제하지 않고 이벤트를 발행한다.
             eventPublisher.publishEvent(new ProjectThumbnailReplaced(
                     project.getProjectId(), project.getUser().getUserId(), previousUrl));
         }

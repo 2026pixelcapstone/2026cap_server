@@ -13,10 +13,13 @@ public class ProjectUpdateResponse {
 
     private boolean isPublic;
 
+    private String thumbnailUrl;
+
     public static ProjectUpdateResponse of(Project project){
         return ProjectUpdateResponse.builder()
         .title(project.getTitle())
         .isPublic(project.isPublic())
+        .thumbnailUrl(project.getThumbnailUrl())
         .build();
     }
 }

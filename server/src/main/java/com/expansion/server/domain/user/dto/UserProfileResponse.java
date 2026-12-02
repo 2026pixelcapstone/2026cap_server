@@ -17,6 +17,7 @@ public class UserProfileResponse {
     private String nickname;
     private String bio;
     private String profileImageUrl;
+    private String bannerUrl;
     private String websiteUrl;
     private int followerCount;
     private int followingCount;
@@ -36,6 +37,7 @@ public class UserProfileResponse {
                 .nickname(profile.getNickname())
                 .bio(profile.getBio())
                 .profileImageUrl(profile.getProfileImageUrl())
+                .bannerUrl(profile.getBannerUrl())
                 .websiteUrl(profile.getWebsiteUrl())
                 .followerCount(profile.getFollowerCount())
                 .followingCount(profile.getFollowingCount())

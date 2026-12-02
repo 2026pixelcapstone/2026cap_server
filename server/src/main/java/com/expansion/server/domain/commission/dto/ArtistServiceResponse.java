@@ -16,6 +16,7 @@ public class ArtistServiceResponse {
     private Long artistId;
     private String artistNickname;
     private String artistProfileImageUrl;
+    private String artistBannerUrl;      // 작가 프로필 배너(없으면 null — 화면이 포트폴리오·기본 배경으로 대신함)
     private String title;
     private String description;
     private String serviceType;
@@ -34,6 +35,7 @@ public class ArtistServiceResponse {
                 .artistId(service.getArtist().getUserId())
                 .artistNickname(profile != null ? profile.getNickname() : null)
                 .artistProfileImageUrl(profile != null ? profile.getProfileImageUrl() : null)
+                .artistBannerUrl(profile != null ? profile.getBannerUrl() : null)
                 .title(service.getTitle())
                 .description(service.getDescription())
                 .serviceType(service.getServiceType())

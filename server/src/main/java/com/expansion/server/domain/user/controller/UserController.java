@@ -156,6 +156,35 @@ public class UserController {
     }
 
     /**
+     * POST /api/users/me/banner-image (multipart: file)
+     * 프로필 배너 업로드/교체 — PNG·JPEG·GIF·WebP, 최대 5MB. 저장 경로는 서버가 결정.
+     */
+    @PostMapping(value = "/me/banner-image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<UserProfileResponse>> uploadBanner(
+            @AuthenticationPrincipal Long userId,
+            @RequestParam("file") MultipartFile file) {
+        Long resolvedId = resolveUserId(userId);
+        if (resolvedId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.fail(ErrorCode.UNAUTHORIZED));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(userService.uploadBanner(resolvedId, file)));
+    }
+
+    /**
+     * DELETE /api/users/me/banner-image
+     * 프로필 배너 제거(기본 배경으로)
+     */
+    @DeleteMapping("/me/banner-image")
+    public ResponseEntity<ApiResponse<UserProfileResponse>> removeBanner(
+            @AuthenticationPrincipal Long userId) {
+        Long resolvedId = resolveUserId(userId);
+        if (resolvedId == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.fail(ErrorCode.UNAUTHORIZED));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(userService.removeBanner(resolvedId)));
+    }
+
+    /**
      * GET /api/users/popular?days=7&size=8
      * 메인 인기 작가(비로그인 허용) — 최근 기간 받은 좋아요순, 모자라면 팔로워순으로 채움
      */

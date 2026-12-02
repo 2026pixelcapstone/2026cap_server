@@ -35,6 +35,8 @@ public class UserService {
 
     /** 프로필 이미지 최대 크기 — 원본을 그대로 저장하므로 용량으로 제한 */
     static final long MAX_PROFILE_IMAGE_BYTES = 2L * 1024 * 1024;
+    /** 배너 최대 크기 — 넓은 그림이라 프로필 사진보다 크게 */
+    static final long MAX_BANNER_BYTES = 5L * 1024 * 1024;
 
     private final UserRepository userRepository;
     private final ProfileRepository profileRepository;
@@ -94,12 +96,59 @@ public class UserService {
      */
     @Transactional
     public UserProfileResponse uploadProfileImage(Long userId, MultipartFile file) {
-        // 입력 검증을 R2 가용성 체크보다 먼저(잘못된 요청은 400/413, R2 off 로컬에서도 검증 가능)
+        ValidImage img = validateImage(file, MAX_PROFILE_IMAGE_BYTES, ErrorCode.PROFILE_IMAGE_TOO_LARGE);
+
+        User user       = findUser(userId);
+        Profile profile = findProfile(userId);
+        String oldUrl   = profile.getProfileImageUrl();
+
+        String newUrl = img.r2().uploadBytes(img.bytes(), img.type().contentType, img.type().extension, avatarFolder(userId));
+        profile.changeProfileImage(newUrl);
+        registerImageCleanup(img.r2(), userId, oldUrl, newUrl);
+
+        return UserProfileResponse.ofMe(user, profile);
+    }
+
+    /** 프로필 배너 업로드/교체 — profiles/{userId}/banner/ 에 저장. 정리 규칙은 프로필 사진과 같음 */
+    @Transactional
+    public UserProfileResponse uploadBanner(Long userId, MultipartFile file) {
+        ValidImage img = validateImage(file, MAX_BANNER_BYTES, ErrorCode.BANNER_IMAGE_TOO_LARGE);
+
+        User user       = findUser(userId);
+        Profile profile = findProfile(userId);
+        String oldUrl   = profile.getBannerUrl();
+
+        String newUrl = img.r2().uploadBytes(img.bytes(), img.type().contentType, img.type().extension, bannerFolder(userId));
+        profile.changeBanner(newUrl);
+        registerImageCleanup(img.r2(), userId, oldUrl, newUrl);
+
+        return UserProfileResponse.ofMe(user, profile);
+    }
+
+    /** 프로필 배너 제거 — 화면은 기본 배경으로 돌아가고, 기존 파일은 커밋 후 삭제 */
+    @Transactional
+    public UserProfileResponse removeBanner(Long userId) {
+        User user       = findUser(userId);
+        Profile profile = findProfile(userId);
+        String oldUrl   = profile.getBannerUrl();
+
+        profile.changeBanner(null);
+        R2Uploader r2 = r2UploaderProvider.getIfAvailable();
+        if (r2 != null) {
+            registerImageCleanup(r2, userId, oldUrl, null);
+        }
+        return UserProfileResponse.ofMe(user, profile);
+    }
+
+    private record ValidImage(byte[] bytes, ImageType type, R2Uploader r2) {}
+
+    /** 업로드 이미지 공통 검증 — 입력 검증을 R2 가용성 체크보다 먼저(잘못된 요청은 400/413, R2 off 로컬에서도 검증 가능) */
+    private ValidImage validateImage(MultipartFile file, long maxBytes, ErrorCode tooLarge) {
         if (file == null || file.isEmpty()) {
             throw new CustomException(ErrorCode.INVALID_INPUT);
         }
-        if (file.getSize() > MAX_PROFILE_IMAGE_BYTES) {
-            throw new CustomException(ErrorCode.PROFILE_IMAGE_TOO_LARGE);
+        if (file.getSize() > maxBytes) {
+            throw new CustomException(tooLarge);
         }
         byte[] bytes;
         try {
@@ -116,16 +165,7 @@ public class UserService {
         if (r2 == null) {
             throw new CustomException(ErrorCode.FILE_UPLOAD_DISABLED);
         }
-
-        User user       = findUser(userId);
-        Profile profile = findProfile(userId);
-        String oldUrl   = profile.getProfileImageUrl();
-
-        String newUrl = r2.uploadBytes(bytes, type.contentType, type.extension, avatarFolder(userId));
-        profile.changeProfileImage(newUrl);
-        registerImageCleanup(r2, userId, oldUrl, newUrl);
-
-        return UserProfileResponse.ofMe(user, profile);
+        return new ValidImage(bytes, type, r2);
     }
 
     /** 프로필 이미지 제거 — 기본(이니셜) 아바타로 돌아가고, 기존 파일은 커밋 후 삭제 */
@@ -145,6 +185,10 @@ public class UserService {
 
     private static String avatarFolder(Long userId) {
         return "profiles/" + userId + "/avatar";
+    }
+
+    private static String bannerFolder(Long userId) {
+        return "profiles/" + userId + "/banner";
     }
 
     /**
@@ -173,7 +217,7 @@ public class UserService {
         try {
             r2.delete(url);
         } catch (RuntimeException e) {
-            log.warn("[Profile] 프로필 이미지 R2 삭제 실패(무시) — url={}, err={}", url, e.getMessage());
+            log.warn("[Profile] 프로필 이미지·배너 R2 삭제 실패(무시) — url={}, err={}", url, e.getMessage());
         }
     }
 

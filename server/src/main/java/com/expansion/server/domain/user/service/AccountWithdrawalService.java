@@ -77,9 +77,12 @@ public class AccountWithdrawalService {
                 .setParameter("u", userId).getResultList();
         assetIds.forEach(id -> assetService.deleteAsset(userId, id.longValue()));
 
-        // 4) 프로필 사진 — 기존 경로로 R2까지 정리(커밋 후 삭제)
+        // 4) 프로필 사진·배너 — 기존 경로로 R2까지 정리(커밋 후 삭제)
         if (profile.getProfileImageUrl() != null) {
             userService.removeProfileImage(userId);
+        }
+        if (profile.getBannerUrl() != null) {
+            userService.removeBanner(userId);
         }
 
         // 위 JPA 변경을 먼저 DB에 반영한 뒤 일괄 SQL(TROUBLESHOOTING #40 — 대기 변경이 섞이지 않게)

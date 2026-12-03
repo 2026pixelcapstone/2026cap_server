@@ -57,6 +57,10 @@ public class Project {
     @Column(name = "ai_analyzed", nullable = false)
     private boolean aiAnalyzed;
 
+    /** 외부 이미지를 넣은 적이 있음 — 전용 갤러리 공유 불가. 한 번 켜지면 끄지 않음(V43) */
+    @Column(name = "has_external_image", nullable = false)
+    private boolean externalImage;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "palette_data", columnDefinition = "jsonb")
     private String paletteData;
@@ -124,6 +128,11 @@ public class Project {
 
     public void updatePaletteData(String paletteData) {
         this.paletteData = paletteData;
+    }
+
+    /** 외부 이미지 표시 켜기(끄는 메서드는 일부러 두지 않음) */
+    public void markExternalImage() {
+        this.externalImage = true;
     }
 
     public boolean isDeleted() {

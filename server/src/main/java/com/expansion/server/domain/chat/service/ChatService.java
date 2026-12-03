@@ -16,7 +16,6 @@ import com.expansion.server.domain.user.repository.UserRepository;
 import com.expansion.server.global.exception.CustomException;
 import com.expansion.server.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -204,14 +203,11 @@ public class ChatService {
         Long commissionId = commission.getCommissionId();
         return chatRoomRepository.findByCommission_CommissionId(commissionId)
                 .orElseGet(() -> {
-                    try {
-                        return chatRoomRepository.saveAndFlush(
-                                ChatRoom.builder().commission(commission).build());
-                    } catch (DataIntegrityViolationException e) {
-                        // 동시 생성 race — commission_id UNIQUE 위반 시 이미 생성된 방 재조회
-                        return chatRoomRepository.findByCommission_CommissionId(commissionId)
-                                .orElseThrow(() -> new CustomException(ErrorCode.COMMISSION_NOT_FOUND));
-                    }
+                    // 동시 생성 race: 예전엔 save 후 UNIQUE 위반을 잡아 다시 조회했지만, 같은 트랜잭션·세션이
+                    // 이미 깨져 있어 500이 났음 → INSERT ... ON CONFLICT DO NOTHING 후 조회(누가 만들었든 그 방)
+                    chatRoomRepository.insertIfAbsent(commissionId);
+                    return chatRoomRepository.findByCommission_CommissionId(commissionId)
+                            .orElseThrow(() -> new CustomException(ErrorCode.COMMISSION_NOT_FOUND));
                 });
     }
 }

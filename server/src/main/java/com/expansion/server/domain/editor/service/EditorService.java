@@ -136,6 +136,9 @@ public class EditorService {
         if(canvasSaveRequest.getPalette() != null){
             project.updatePaletteData(writePalette(canvasSaveRequest.getPalette()));
         }
+        if (Boolean.TRUE.equals(canvasSaveRequest.getExternalImage())) {
+            project.markExternalImage();
+        }
 
         projectRepository.save(project);
 
@@ -251,6 +254,10 @@ public class EditorService {
         // 팔레트: 보낸 경우에만 갱신(null이면 기존 유지)
         if (requests.getPalette() != null) {
             project.updatePaletteData(writePalette(requests.getPalette()));
+        }
+        // 외부 이미지 표시: 켜기만(한 번 켜지면 끄지 않음)
+        if (Boolean.TRUE.equals(requests.getExternalImage())) {
+            project.markExternalImage();
         }
 
         // 프로젝트의 기존 프레임 삭제(레이어도 함께 삭제됨)

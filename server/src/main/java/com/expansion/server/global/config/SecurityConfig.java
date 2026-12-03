@@ -94,8 +94,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
                         // OAuth2 소셜 로그인 엔드포인트(인가 요청·콜백)
                         .requestMatchers("/oauth2/**", "/login/oauth2/**").permitAll()
-                        // Swagger UI
-                        .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll()
+                        // Swagger UI·API 문서 — 관리자만(전엔 누구나 열어 API 목록 전체가 공개돼 있었음, 12-03 보안 점검)
+                        .requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").hasRole("ADMIN")
                         // WebSocket 핸드셰이크 — 실제 인증은 STOMP CONNECT 인터셉터에서 처리
                         .requestMatchers("/ws/**").permitAll()
                         // 가운데 프레임 작업기(학교 3090) — 로그인 대신 X-PP-Worker-Key를 컨트롤러가 매번 확인

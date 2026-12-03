@@ -17,6 +17,9 @@ public class CanvasSaveRequest {
     @Size(max = 256)
     private List<@NotNull @Pattern(regexp = "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$") String> palette;
     
+    /** true면 프로젝트에 '외부 이미지 사용' 표시를 켬. false·null은 기존 값 유지(끄지 않음) */
+    private Boolean externalImage;
+
     private int width;
     private int height;
 

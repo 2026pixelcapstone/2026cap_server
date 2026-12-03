@@ -273,11 +273,33 @@ public class GeminiClient {
         if (currentColors != null && !currentColors.isEmpty()) {
             sb.append("Colors already used: ").append(String.join(", ", currentColors)).append(". ");
         }
+        if (isGrayscale(currentColors)) {
+            // 흑백(밑그림) 그림이면 '쓴 색과 어울리는 색' = 회색만 돌아오던 문제 — 대상을 보고 실제 색을 제안하게
+            sb.append("The artwork is still grayscale (uncolored). Identify what it depicts and suggest natural, ")
+              .append("vivid colors to color it in (e.g. fur, skin, clothes, sky). Do NOT return only grays; ")
+              .append("at most two colors may be neutral. ");
+        }
         if (description != null && !description.isBlank()) {
             sb.append("Desired mood/concept: ").append(description).append(". ");
         }
         sb.append("Respond with hex colors in #RRGGBB format only.");
         return sb.toString();
+    }
+
+    /** 쓴 색이 모두 무채색(채도 낮음)인가 — 색이 없거나 형식이 다른 값은 판단에서 뺌 */
+    static boolean isGrayscale(List<String> colors) {
+        if (colors == null || colors.isEmpty()) return false;
+        int counted = 0;
+        for (String c : colors) {
+            if (c == null || !c.matches("^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$")) continue;
+            int r = Integer.parseInt(c.substring(1, 3), 16);
+            int g = Integer.parseInt(c.substring(3, 5), 16);
+            int b = Integer.parseInt(c.substring(5, 7), 16);
+            int max = Math.max(r, Math.max(g, b)), min = Math.min(r, Math.min(g, b));
+            if (max - min > 24) return false;   // 눈에 띄는 색이 하나라도 있으면 흑백 아님
+            counted++;
+        }
+        return counted > 0;
     }
 
     private String buildTagPrompt(List<String> tags) {

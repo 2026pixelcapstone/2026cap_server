@@ -21,6 +21,8 @@ public class ProjectResponse {
     private boolean isPublic;
     private String status;
     private boolean aiAnalyzed;
+    /** 외부 이미지를 넣은 적이 있는 프로젝트(전용 갤러리 공유 불가) */
+    private boolean externalImage;
     private CanvasResponse canvasResponse;
     /** 프로젝트 팔레트(없으면 null — 프론트는 기본 팔레트 유지) */
     private List<String> palette;
@@ -43,6 +45,7 @@ public class ProjectResponse {
                 .isPublic(project.isPublic())
                 .status(project.getStatus())
                 .aiAnalyzed(project.isAiAnalyzed())
+                .externalImage(project.isExternalImage())
                 .canvasResponse(canvasResponse)
                 .palette(palette)
                 .createdAt(project.getCreatedAt())

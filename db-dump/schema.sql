@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict ZpLA5rbwkrq932inT38n8nZGz0zko7BdxdoZeO3iM4xLri5hBHV8eS8dJgzlfhK
+\restrict 57uhyG0q2hL1fw9HqOYk3eDLwJoz7dGma8Sc99yTK3XZ5drmmtmFeBJKMCHcf6X
 
 -- Dumped from database version 16.15 (Debian 16.15-1.pgdg13+2)
 -- Dumped by pg_dump version 16.15 (Debian 16.15-1.pgdg13+2)
@@ -1397,7 +1397,8 @@ CREATE TABLE public.profiles (
     following_count integer DEFAULT 0 NOT NULL,
     is_public boolean DEFAULT true NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
-    updated_at timestamp without time zone DEFAULT now() NOT NULL
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    banner_url character varying(500)
 );
 
 
@@ -1462,7 +1463,8 @@ CREATE TABLE public.projects (
     ai_analyzed boolean DEFAULT false NOT NULL,
     palette_data jsonb,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
-    updated_at timestamp without time zone DEFAULT now() NOT NULL
+    updated_at timestamp without time zone DEFAULT now() NOT NULL,
+    has_external_image boolean DEFAULT false NOT NULL
 );
 
 
@@ -3197,5 +3199,5 @@ ALTER TABLE ONLY public.user_blocks
 -- PostgreSQL database dump complete
 --
 
-\unrestrict ZpLA5rbwkrq932inT38n8nZGz0zko7BdxdoZeO3iM4xLri5hBHV8eS8dJgzlfhK
+\unrestrict 57uhyG0q2hL1fw9HqOYk3eDLwJoz7dGma8Sc99yTK3XZ5drmmtmFeBJKMCHcf6X
 

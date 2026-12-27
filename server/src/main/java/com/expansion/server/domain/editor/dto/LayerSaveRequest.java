@@ -1,5 +1,6 @@
 package com.expansion.server.domain.editor.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -19,9 +20,13 @@ public class LayerSaveRequest {
 
     private String blendMode;
 
+    // 없으면 게터 이름 때문에 'locked'·'visible' 키만 받아 보낸 값이 무시됨
+    @JsonProperty("isLocked")
     private boolean isLocked;
 
-    private boolean isVisible;
+    // 값을 안 보내면 보이는 레이어로
+    @JsonProperty("isVisible")
+    private boolean isVisible = true;
 
     private float opacity;
 

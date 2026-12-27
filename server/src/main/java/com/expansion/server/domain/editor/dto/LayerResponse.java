@@ -1,6 +1,7 @@
 package com.expansion.server.domain.editor.dto;
 
 import com.expansion.server.domain.editor.entity.Layer;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -14,7 +15,10 @@ public class LayerResponse {
     private String name;
     private int layerOrder;
     private String blendMode;
+    // boolean 게터가 'locked'·'visible'로 직렬화되는 것 방지 → 키 고정
+    @Getter(onMethod_ = @JsonProperty("isLocked"))
     private boolean isLocked;
+    @Getter(onMethod_ = @JsonProperty("isVisible"))
     private boolean isVisible;
     private float opacity;
     private String fileUrl;

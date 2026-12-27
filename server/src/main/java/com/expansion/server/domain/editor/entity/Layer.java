@@ -68,7 +68,6 @@ public class Layer {
         this.updatedAt = LocalDateTime.now();
         if (this.blendMode == null) this.blendMode = "NORMAL";
         if (this.opacity == 0) this.opacity = 1.0f;
-        this.isVisible = true;
     }
 
     @PreUpdate

@@ -62,6 +62,14 @@ public interface GalleryPostRepository extends JpaRepository<GalleryPost, Long> 
             """)
     Page<GalleryPost> searchByKeyword(@Param("keyword") String keyword, Pageable pageable);
 
+    // 제목에 낱말이 든 PUBLIC 게시물(AI 관련 작품 — 태그로 모자랄 때만). keyword는 소문자, LOCATE라 %·_를 글자 그대로 봄
+    @Query("""
+            SELECT p FROM GalleryPost p
+            WHERE p.visibility = 'PUBLIC' AND LOCATE(:keyword, LOWER(p.title)) > 0
+            ORDER BY p.likeCount DESC, p.createdAt DESC, p.postId DESC
+            """)
+    List<GalleryPost> findPublicByTitleContaining(@Param("keyword") String keyword, Pageable pageable);
+
     // 여러 태그명 중 하나라도 일치하는 PUBLIC 게시물 (AI 컨셉 도우미 관련 작품용, 좋아요순)
     // tagNames 는 소문자로 정규화해서 넘긴다(대소문자 무시 매칭).
     @Query("""

@@ -292,7 +292,7 @@ public class GalleryService {
     }
 
     /**
-     * 키워드(태그명) 중 하나라도 일치하는 PUBLIC 작품을 좋아요순으로 최대 limit개 조회.
+     * 키워드가 태그(글자 그대로) → 제목에 있는 PUBLIC 작품을 그 순서로 최대 limit개 조회(같은 순서 안에선 좋아요순).
      * AI 컨셉 도우미(기능3)의 "관련 작품" 용도 — 매칭 0건이면 빈 목록(에러 아님).
      * 키워드는 대소문자 무시로 매칭한다.
      */
@@ -308,8 +308,16 @@ public class GalleryService {
         if (normalized.isEmpty()) return List.of();
 
         int cap = Math.max(1, Math.min(limit, 12));
-        List<GalleryPost> posts = galleryPostRepository.findByAnyTagNames(
-                normalized, org.springframework.data.domain.PageRequest.of(0, cap));
+        var page = org.springframework.data.domain.PageRequest.of(0, cap);
+        // 태그 → 제목 순으로 cap개까지(설명은 우연히 든 낱말로 엉뚱한 작품이 나와 안 봄). 한 글자 낱말('성')은 제목에서 엉뚱한 말('완성')에 걸려 태그에서만 봄
+        java.util.LinkedHashMap<Long, GalleryPost> found = new java.util.LinkedHashMap<>();
+        galleryPostRepository.findByAnyTagNames(normalized, page).forEach(p -> found.putIfAbsent(p.getPostId(), p));
+        List<String> words = normalized.stream().filter(k -> k.length() >= 2).toList();
+        for (String w : words) {
+            if (found.size() >= cap) break;
+            galleryPostRepository.findPublicByTitleContaining(w, page).forEach(p -> found.putIfAbsent(p.getPostId(), p));
+        }
+        List<GalleryPost> posts = found.values().stream().limit(cap).toList();
         if (posts.isEmpty()) return List.of();
 
         SummaryMaps maps = loadSummaryMaps(posts);

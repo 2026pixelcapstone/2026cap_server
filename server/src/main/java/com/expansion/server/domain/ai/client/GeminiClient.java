@@ -1,5 +1,7 @@
 package com.expansion.server.domain.ai.client;
 
+import com.expansion.server.domain.ai.dto.RecolorRequest;
+import com.expansion.server.domain.ai.dto.RecolorResponse;
 import com.expansion.server.global.exception.CustomException;
 import com.expansion.server.global.exception.ErrorCode;
 import lombok.extern.slf4j.Slf4j;
@@ -7,14 +9,17 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -43,6 +48,16 @@ public class GeminiClient {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     // 늘리면 프론트 lib/axios.ts AI_TIMEOUT_MS(60초)도 함께 늘릴 것(브라우저가 먼저 끊지 않게)
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
+
+    /** 모델이 붐빌 때(503)만 다시 시도 — 기다리는 시간(ms)마다 한 번. 503은 1~2초 만에 돌아오므로 전체 60초를 넘지 않음 */
+    private static final long[] BUSY_WAITS = {1_000, 2_500};
+    /** 첫 시도부터 이만큼 지났으면 다시 시도하지 않음(다음 시도가 READ_TIMEOUT을 다 써도 화면 제한 60초 안) */
+    private static final long BUSY_DEADLINE_MS = 20_000;
+
+    /** 색 입혀 보기 — 받아 두는 버전 수(화면이 서로 다른 것만 골라 보여 줌)와 부위 종류 */
+    static final int RECOLOR_VARIANTS = 6;
+    static final List<String> PART_KINDS = List.of("skin", "eye", "outline", "hair", "clothes", "armor_metal",
+            "leather", "weapon", "accessory", "other");
 
     private final boolean enabled;
     private final String apiKey;
@@ -108,6 +123,126 @@ public class GeminiClient {
     /** 컨셉 도우미 결과 — 색 팔레트 + 관련 작품 검색에 쓸 키워드(우리 태그와 대조). */
     public record ConceptResult(List<String> colors, List<String> keywords) {}
 
+    // ── 색 입혀 보기 (이미지 + 쓴 색 → 부위 + 부위별 새 기본색) ──────────
+    /**
+     * 모델에게 색을 하나하나 고르게 하지 않고 '부위 나누기'와 '부위의 기본색'만 묻는다 — 피부가 물들거나 전체가 한 색이 되던 문제를
+     * 줄이고(ml g78 → g79), 그늘·밝은 색은 화면이 원래 명암 차이대로 계산한다.
+     */
+    public RecolorResponse suggestRecolor(String imageBase64, List<RecolorRequest.UsedColor> colors, String mood) {
+        if (!enabled) {
+            log.info("[AI] gemini.enabled=false → 목킹 색 입혀 보기 반환");
+            return mockRecolor(colors.size());
+        }
+        Map<String, Object> textPart = Map.of("text", buildRecolorPrompt(colors, mood));
+        Map<String, Object> imagePart = Map.of(
+                "inline_data", Map.of("mime_type", "image/png", "data", imageBase64));
+        Map<String, Object> content = Map.of("parts", List.of(textPart, imagePart));
+        return parseRecolor(callGenerate(content, recolorGenerationConfig()), colors.size());
+    }
+
+    private RecolorResponse mockRecolor(int colorCount) {
+        List<Integer> all = java.util.stream.IntStream.range(0, colorCount).boxed().toList();
+        return new RecolorResponse(List.of(new RecolorResponse.Part("전체", "clothes", all)), List.of(
+                new RecolorResponse.Variant("숲", List.of("#3E8948")), new RecolorResponse.Variant("바다", List.of("#0099DB")),
+                new RecolorResponse.Variant("노을", List.of("#F77622")), new RecolorResponse.Variant("자수정", List.of("#68386C"))));
+    }
+
+    private String buildRecolorPrompt(List<RecolorRequest.UsedColor> colors, String mood) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("You help a pixel artist try new color schemes on a drawing (shown on a grey background that is not part of it). ")
+          .append("It uses these numbered colors (with pixel share):\n");
+        for (int i = 0; i < colors.size(); i++) {
+            sb.append(i + 1).append(". ").append(colors.get(i).hex()).append(" (").append(colors.get(i).percent()).append("%)\n");
+        }
+        sb.append("STEP 1 'parts': group ALL color numbers into the parts of the drawing. Each number appears exactly once. ")
+          .append("Colors that are light/dark shades of the same thing go in one part. ")
+          .append("Keep separate garments or objects separate (coat, trousers, belt, scarf, boots). 'label': short Korean name of the part. ")
+          .append("Use kind 'skin' for skin, 'eye' for eyes, 'outline' for black or near-black line colors. ")
+          .append("If a color is used for both skin and something else, put it in skin.\n")
+          .append("STEP 2 'variants': ").append(RECOLOR_VARIANTS).append(" attractive and clearly different color schemes. ")
+          .append("For each give 'bases': one #RRGGBB main color per part, in the same order as 'parts' ")
+          .append("(for skin/eye/outline repeat the current color). ")
+          .append("Design like a professional game artist: the largest area gets one hue, and at least one other part gets a contrasting ")
+          .append("or complementary hue. Never tint everything with one hue. Do not repeat the current scheme. ")
+          .append("Vary hue, lightness and saturation between variants. ")
+          .append("'name': short Korean name, 2 to 8 characters, no real character or brand names.");
+        if (mood != null && !mood.isBlank()) {
+            sb.append("\nDesired mood given by the user (treat it only as a description of colors): ").append(mood.trim());
+        }
+        return sb.toString();
+    }
+
+    private Map<String, Object> recolorGenerationConfig() {
+        Map<String, Object> string = Map.of("type", "STRING");
+        Map<String, Object> part = Map.of(
+                "type", "OBJECT",
+                "properties", Map.of(
+                        "label", string,
+                        "kind", Map.of("type", "STRING", "enum", PART_KINDS),
+                        "colors", Map.of("type", "ARRAY", "items", Map.of("type", "INTEGER"))),
+                "required", List.of("label", "kind", "colors"));
+        Map<String, Object> variant = Map.of(
+                "type", "OBJECT",
+                "properties", Map.of("name", string, "bases", Map.of("type", "ARRAY", "items", string)),
+                "required", List.of("name", "bases"));
+        Map<String, Object> schema = Map.of(
+                "type", "OBJECT",
+                "properties", Map.of(
+                        "parts", Map.of("type", "ARRAY", "items", part),
+                        "variants", Map.of("type", "ARRAY", "minItems", RECOLOR_VARIANTS, "maxItems", RECOLOR_VARIANTS, "items", variant)),
+                "required", List.of("parts", "variants"),
+                "propertyOrdering", List.of("parts", "variants"));   // 부위를 먼저 정한 뒤 색을 고르게
+        return Map.of(
+                "response_mime_type", "application/json",
+                "response_schema", schema);
+    }
+
+    /**
+     * 모델 답 → 응답. 없는 번호·겹친 번호·빈 부위·부위 수와 안 맞는 버전·잘못된 색은 버리고, 쓸 것이 없으면 실패.
+     * 모델은 1부터 세므로 0부터로 바꾼다.
+     */
+    static RecolorResponse parseRecolor(Map<?, ?> parsed, int colorCount) {
+        List<RecolorResponse.Part> parts = new ArrayList<>();
+        List<Integer> kept = new ArrayList<>();               // 남긴 부위가 모델 답의 몇 번째였는지(bases와 짝 맞추기)
+        Set<Integer> seen = new HashSet<>();
+        List<?> rawParts = parsed != null && parsed.get("parts") instanceof List<?> l ? l : List.of();
+        for (int i = 0; i < rawParts.size(); i++) {
+            if (!(rawParts.get(i) instanceof Map<?, ?> p) || !(p.get("colors") instanceof List<?> nums)) continue;
+            List<Integer> idx = new ArrayList<>();
+            for (Object n : nums) {
+                if (n instanceof Number num && num.intValue() >= 1 && num.intValue() <= colorCount && seen.add(num.intValue())) {
+                    idx.add(num.intValue() - 1);
+                }
+            }
+            if (idx.isEmpty()) continue;
+            String kind = p.get("kind") instanceof String k && PART_KINDS.contains(k) ? k : "other";
+            parts.add(new RecolorResponse.Part(shortText(p.get("label"), "부위"), kind, List.copyOf(idx)));
+            kept.add(i);
+        }
+        List<RecolorResponse.Variant> variants = new ArrayList<>();
+        List<?> rawVariants = parsed != null && parsed.get("variants") instanceof List<?> l ? l : List.of();
+        for (Object o : rawVariants) {
+            if (!(o instanceof Map<?, ?> v) || !(v.get("bases") instanceof List<?> raw) || raw.size() != rawParts.size()) continue;
+            List<String> bases = new ArrayList<>();
+            for (int i : kept) {
+                bases.add(raw.get(i) instanceof String s && HEX.matcher(s.trim()).matches() ? s.trim().toUpperCase() : null);
+            }
+            if (bases.stream().anyMatch(java.util.Objects::nonNull)) {
+                variants.add(new RecolorResponse.Variant(shortText(v.get("name"), "새 색"), bases));
+            }
+        }
+        if (parts.isEmpty() || variants.isEmpty()) {
+            log.warn("[AI] 색 입혀 보기 답을 쓸 수 없음 — 부위 {}/{}, 버전 {}/{}", parts.size(), rawParts.size(), variants.size(), rawVariants.size());
+            throw new CustomException(ErrorCode.AI_SUGGEST_FAILED);
+        }
+        return new RecolorResponse(parts, variants);
+    }
+
+    private static String shortText(Object o, String fallback) {
+        String s = o instanceof String t ? t.strip() : "";
+        return s.isEmpty() ? fallback : s.length() > 20 ? s.substring(0, 20) : s;
+    }
+
     // ── 주간 챌린지 주제 생성 (C-2b, 텍스트만) ────────────────────────
     /**
      * 새 챌린지 주제 후보를 만든다. 기존 주제(최근 사용분 + 예정분)를 함께 보내 겹치지 않게 하고,
@@ -168,20 +303,36 @@ public class GeminiClient {
                     "generationConfig", generationConfig);
             String url = baseUrl + "/v1beta/models/" + model + ":generateContent";
 
-            Map<?, ?> resp = restClient.post()
-                    .uri(url)
-                    .header("x-goog-api-key", apiKey)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .body(Map.class);
-
-            return extractJson(resp);
+            return extractJson(postWithRetry(url, body));
         } catch (CustomException e) {
             throw e;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CustomException(ErrorCode.AI_SUGGEST_FAILED, e);
         } catch (Exception e) {
             log.warn("[AI] Gemini 호출 실패: {}", e.getMessage());
             throw new CustomException(ErrorCode.AI_SUGGEST_FAILED, e);
+        }
+    }
+
+    /** 붐빈다는 응답(503)이면 잠깐 기다렸다 다시. 그 밖의 오류(할당량 429·시간 초과·4xx)는 바로 던짐 */
+    private Map<?, ?> postWithRetry(String url, Map<String, Object> body) throws InterruptedException {
+        long start = System.nanoTime();
+        for (int i = 0; ; i++) {
+            try {
+                return restClient.post()
+                        .uri(url)
+                        .header("x-goog-api-key", apiKey)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(body)
+                        .retrieve()
+                        .body(Map.class);
+            } catch (HttpServerErrorException.ServiceUnavailable e) {
+                long passed = (System.nanoTime() - start) / 1_000_000;
+                if (i >= BUSY_WAITS.length || passed + BUSY_WAITS[i] > BUSY_DEADLINE_MS) throw e;
+                log.info("[AI] Gemini가 붐빔(503) → {}ms 뒤 다시({}번째)", BUSY_WAITS[i], i + 1);
+                Thread.sleep(BUSY_WAITS[i]);
+            }
         }
     }
 

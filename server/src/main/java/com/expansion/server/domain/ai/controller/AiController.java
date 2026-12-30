@@ -6,6 +6,8 @@ import com.expansion.server.domain.ai.dto.InbetweenJobRequest;
 import com.expansion.server.domain.ai.dto.InbetweenJobResponse;
 import com.expansion.server.domain.ai.dto.PaletteSuggestRequest;
 import com.expansion.server.domain.ai.dto.PaletteSuggestResponse;
+import com.expansion.server.domain.ai.dto.RecolorRequest;
+import com.expansion.server.domain.ai.dto.RecolorResponse;
 import com.expansion.server.domain.ai.dto.ShadeGenJobRequest;
 import com.expansion.server.domain.ai.dto.ShadeGenJobResponse;
 import com.expansion.server.domain.ai.dto.ShadeSuggestRequest;
@@ -41,6 +43,16 @@ public class AiController {
             @AuthenticationPrincipal Long userId,
             @Valid @RequestBody PaletteSuggestRequest request) {
         return ApiResponse.ok(aiService.suggestPalette(userId, request));
+    }
+
+    /**
+     * 색 입혀 보기 — 그림의 부위를 나누고 부위마다 새 기본색을 고른 버전들(모양은 그대로, 그늘 계산은 화면).
+     */
+    @PostMapping("/recolor")
+    public ApiResponse<RecolorResponse> suggestRecolor(
+            @AuthenticationPrincipal Long userId,
+            @Valid @RequestBody RecolorRequest request) {
+        return ApiResponse.ok(aiService.suggestRecolor(userId, request));
     }
 
     /**

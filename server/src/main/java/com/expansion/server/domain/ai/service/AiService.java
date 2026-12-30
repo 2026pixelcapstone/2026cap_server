@@ -5,6 +5,8 @@ import com.expansion.server.domain.ai.dto.ConceptRequest;
 import com.expansion.server.domain.ai.dto.ConceptResponse;
 import com.expansion.server.domain.ai.dto.PaletteSuggestRequest;
 import com.expansion.server.domain.ai.dto.PaletteSuggestResponse;
+import com.expansion.server.domain.ai.dto.RecolorRequest;
+import com.expansion.server.domain.ai.dto.RecolorResponse;
 import com.expansion.server.domain.ai.dto.TagPaletteRequest;
 import com.expansion.server.domain.gallery.dto.GalleryPostSummary;
 import com.expansion.server.domain.gallery.service.GalleryService;
@@ -45,6 +47,13 @@ public class AiService {
         List<String> currentColors = req.currentColors() != null ? req.currentColors() : List.of();
         List<String> colors = geminiClient.suggestColors(image, currentColors, req.description());
         return new PaletteSuggestResponse(colors);
+    }
+
+    /** 색 입혀 보기 — 그림과 쓴 색으로 부위별 새 기본색 묶음 제안. 색 계산·적용은 화면에서(그림은 저장하지 않음) */
+    public RecolorResponse suggestRecolor(Long userId, RecolorRequest req) {
+        String image = stripDataUrlPrefix(req.imageBase64());
+        validatePngImage(image);
+        return geminiClient.suggestRecolor(image, req.colors(), req.mood());
     }
 
     /**

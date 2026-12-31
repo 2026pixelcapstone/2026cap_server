@@ -56,7 +56,7 @@ public class GeminiClient {
 
     /** 색 입혀 보기 — 받아 두는 버전 수(화면이 서로 다른 것만 골라 보여 줌)와 부위 종류 */
     static final int RECOLOR_VARIANTS = 6;
-    static final List<String> PART_KINDS = List.of("skin", "eye", "outline", "hair", "clothes", "armor_metal",
+    static final List<String> PART_KINDS = List.of("skin", "eye", "outline", "hair", "fur", "clothes", "armor_metal",
             "leather", "weapon", "accessory", "other");
 
     private final boolean enabled;
@@ -157,7 +157,8 @@ public class GeminiClient {
         sb.append("STEP 1 'parts': group ALL color numbers into the parts of the drawing. Each number appears exactly once. ")
           .append("Colors that are light/dark shades of the same thing go in one part. ")
           .append("Keep separate garments or objects separate (coat, trousers, belt, scarf, boots). 'label': short Korean name of the part. ")
-          .append("Use kind 'skin' for skin, 'eye' for eyes, 'outline' for black or near-black line colors. ")
+          .append("Use kind 'skin' ONLY for bare human-like skin, 'eye' for eyes, 'outline' for black or near-black line colors. ")
+          .append("Animal fur, feathers, scales, monster bodies and shells are kind 'fur', never 'skin'. Buildings, plants and items are 'other'. ")
           .append("If a color is used for both skin and something else, put it in skin.\n")
           .append("STEP 2 'variants': ").append(RECOLOR_VARIANTS).append(" attractive and clearly different color schemes. ")
           .append("For each give 'bases': one #RRGGBB main color per part, in the same order as 'parts' ")
